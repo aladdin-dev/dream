@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f9e8bb"/>
+      <stop offset="1" stop-color="#8fd6ee"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#37bccf"/>
+      <stop offset="1" stop-color="#147ea9"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#sky)"/>
+  <circle cx="45" cy="18" r="9" fill="#f6c35b"/>
+  <circle cx="45" cy="18" r="13" fill="none" stroke="#f6c35b" stroke-opacity=".35" stroke-width="2"/>
+  <path d="M0 39c10-2 18-2 26 0s16 2 22 0 12-1 16 0v25H0z" fill="url(#sea)"/>
+  <path d="M16 44c0-8 6-12 15-12 8 0 12 4 14 8 2 0 4 1 4 4z" fill="#e8c77e"/>
+  <path d="M20 39c3-5 8-7 14-6 4 1 6 3 8 6z" fill="#6eb15b"/>
+  <path d="M24 38c2-6 5-10 9-12 3-1 4 2 5 4-4-1-7 2-9 8z" fill="#7c684e"/>
+  <path d="M31 29c2-4 6-4 8-2" fill="none" stroke="#fff8e8" stroke-width="3" stroke-linecap="round"/>
+  <path d="M12 48c4-1 8-1 12 0M40 50c5-1 9-1 13 0" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2" stroke-linecap="round"/>
+</svg>
