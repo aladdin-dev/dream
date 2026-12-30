@@ -4,7 +4,7 @@
  * GitHub Pages is configured to serve that branch, so no GitHub Actions
  * workflow or extended token scopes are required.
  *
- * Usage: pnpm deploy   (runs `pnpm build && node scripts/deploy-gh-pages.mjs`)
+ * Usage: pnpm run publish:site   (runs `pnpm build && node scripts/deploy-gh-pages.mjs`)
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';

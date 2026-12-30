@@ -138,7 +138,7 @@ pnpm test:e2e     # 20 браузерных проверок: мышь, тач, 
 pnpm test:layouts # 9 вьюпортов: переполнение, пересечения, доступность кнопок
 pnpm test:perf    # локальный замер FPS и DPR днём и ночью (зависит от машины)
 pnpm screenshots  # перегенерировать docs/preview-*.png
-pnpm deploy       # собрать и опубликовать сайт в ветку gh-pages
+pnpm run publish:site  # собрать и опубликовать сайт в ветку gh-pages
 pnpm verify       # check + unit + build + e2e + layouts
 ```
 
@@ -183,7 +183,7 @@ scripts/deploy-gh-pages.mjs   публикация собранного сайт
 Исходники лежат в ветке `main`. Готовый сайт публикуется в ветку **`gh-pages`** командой:
 
 ```bash
-pnpm deploy
+pnpm run publish:site
 ```
 
 Она собирает проект (`pnpm build`) и отправляет содержимое `dist/` (вместе с `.nojekyll`) в `gh-pages`. В настройках репозитория GitHub Pages настроен на источник **Deploy from a branch → `gh-pages` / (root)**, поэтому сайт доступен по адресу <https://aladdin-dev.github.io/dream/> без отдельного workflow. В `vite.config.ts` задан относительный `base: './'`, поэтому сборка корректно работает в подпапке `/dream/`.

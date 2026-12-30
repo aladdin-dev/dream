@@ -17,7 +17,7 @@
     "test:layouts": "node tests/layouts.mjs",
     "test:perf": "node tests/perf.mjs",
     "screenshots": "node tests/screenshots.mjs",
-    "deploy": "pnpm build && node scripts/deploy-gh-pages.mjs",
+    "publish:site": "pnpm build && node scripts/deploy-gh-pages.mjs",
     "verify": "pnpm check && pnpm test && pnpm build && pnpm test:e2e && pnpm test:layouts"
   },
   "dependencies": {
