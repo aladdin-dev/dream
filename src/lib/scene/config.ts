@@ -36,8 +36,16 @@ export const MOUNTAIN_ISLAND = {
   ],
 } as const;
 
+/** The little lighthouse stands on the highest point of the mountain lobe. */
+export const LIGHTHOUSE = {
+  x: -4.88,
+  z: -0.68,
+} as const;
+
 export const RIVER = {
-  zMin: -6.45,
+  // Short stubs beyond the real mouths let the ribbon fade into the sea
+  // without painting foam or river water far out in the bay.
+  zMin: -4.35,
   zMax: 6.35,
   bankWidth: 0.54,
 } as const;
@@ -83,6 +91,25 @@ export const PIER = {
     beam: 1.28,
     deckY: 0.58,
   },
+} as const;
+
+/**
+ * Sun-loungers and parasol on the beach. Their shared podium needs a level
+ * footprint, so the terrain sampler cuts a small sandy shelf into the beach
+ * here (only lowering ground, never raising it) and props.ts builds a low
+ * wooden deck on top of it.
+ */
+export const BEACH_LOUNGE = {
+  x: 3.58,
+  z: 5.9,
+  yaw: 0.12,
+  halfW: 0.86,
+  halfD: 0.74,
+  /** Flat shelf half-extents (a little larger than the deck) and blend width. */
+  padHalfW: 0.95,
+  padHalfD: 0.87,
+  padHeight: 0.42,
+  padBlend: 0.75,
 } as const;
 
 export const YARD = {
@@ -147,7 +174,6 @@ export const PALMS: ReadonlyArray<readonly [number, number, number, number]> = [
 
 /** A few extra broadleaf trees soften the home side silhouette. */
 export const HOME_TREES: ReadonlyArray<readonly [number, number, number, number, string]> = [
-  [1.6, -2.65, 1.05, 0.5, 'autumn'],
   [5.25, -2.55, 0.92, 2.1, 'lime'],
   [2.72, -1.92, 0.72, 4.4, 'green'],
 ];

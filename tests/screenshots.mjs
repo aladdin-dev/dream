@@ -64,6 +64,57 @@ async function switchToNight(page) {
   await context.close();
 }
 
+// Mobile close-up: pinch on the yacht, then lower the camera to the waterline.
+{
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    locale: 'ru-RU',
+  });
+  const page = await openReady(context);
+  const client = await context.newCDPSession(page);
+  const pinch = async (cx, cy, startHalf, spread) => {
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: cx - startHalf, y: cy, id: 1 },
+        { x: cx + startHalf, y: cy, id: 2 },
+      ],
+    });
+    for (let i = 1; i <= 12; i++) {
+      const d = (i / 12) * spread;
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          { x: cx - startHalf - d, y: cy, id: 1 },
+          { x: cx + startHalf + d, y: cy, id: 2 },
+        ],
+      });
+      await page.waitForTimeout(20);
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(550);
+  };
+  await pinch(178.5, 600.5, 30, 110);
+  await pinch(195, 430, 30, 110);
+  for (let round = 0; round < 2; round++) {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 195, y: 470, id: 1 }] });
+    for (let i = 1; i <= 14; i++) {
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: 195, y: 470 - (i / 14) * 220, id: 1 }],
+      });
+      await page.waitForTimeout(18);
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(420);
+  }
+  await page.screenshot({ path: path.join(outDir, 'preview-mobile-yacht.png') });
+  await context.close();
+}
+
 await browser.close();
 await new Promise((resolve) => setTimeout(resolve, 150));
 if (typeof server.close === 'function') await server.close();

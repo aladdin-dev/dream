@@ -4,6 +4,7 @@ import {
   GAZEBO,
   HOME_TREES,
   HOUSE,
+  LIGHTHOUSE,
   MOUNTAIN_TRAIL,
   PALMS,
   PIER_PATH,
@@ -108,6 +109,8 @@ export function createGrass(): THREE.InstancedMesh {
     const info = sampleTerrain(x, z);
     if (info.lobe !== 'home' || info.d > info.greenStart - 0.035 || info.h < 1.2 || info.riverDist < 0.5) continue;
     if (nearHouse(x, z, 0.03) || nearGazebo(x, z, 1.16)) continue;
+    // Beach podium footprint.
+    if (x > 2.5 && x < 4.75 && z > 4.85) continue;
     if (distanceToPolyline(x, z, YELLOW_POLY) < 0.44 || distanceToPolyline(x, z, PIER_POLY) < 0.28 || distanceToPolyline(x, z, BRIDGE_POLY) < 0.28) continue;
     if (x > YARD.xMin - 0.05 && x < YARD.xMax + 0.05 && z > YARD.zMin - 0.05 && z < YARD.zMax + 0.05) {
       // Keep the formal yard lawn tidy but not empty.
@@ -598,7 +601,16 @@ function collectTrees(): TreeSpot[] {
     const scale = (kind === 'pine' ? randomRange(rng, 0.9, 1.42) : randomRange(rng, 0.78, 1.16)) * peakFade;
     spots.push({ x, z, scale, yaw: rng() * TAU, kind });
   }
-  return spots;
+  // Placement guard: a pine once grew into the west side of the bridge.
+  // Keep conifers clear of the bridge span and its approaches rather than
+  // relying on chance; the filter runs after generation so the rest of the
+  // forest layout stays identical.
+  return spots.filter(
+    (s) =>
+      !(s.kind === 'pine' && s.x > -2.35 && s.x < 2.55 && s.z > 1.1 && s.z < 2.95) &&
+      // Keep the summit clearing around the lighthouse free of trees.
+      Math.hypot(s.x - LIGHTHOUSE.x, s.z - LIGHTHOUSE.z) > 1.65,
+  );
 }
 
 export function createTrees(): { group: THREE.Group; count: number } {
@@ -875,6 +887,7 @@ export function createMeadowSpecks(): THREE.InstancedMesh {
     if (info.lobe === 'home') {
       if (info.d > info.greenStart - 0.04) continue;
       if (nearHouse(x, z, 0.1) || nearGazebo(x, z, 1.12)) continue;
+      if (x > 2.45 && x < 4.75 && z > 4.8) continue;
       if (distanceToPolyline(x, z, YELLOW_POLY) < 0.2 || distanceToPolyline(x, z, PIER_POLY) < 0.24 || distanceToPolyline(x, z, BRIDGE_POLY) < 0.24) continue;
       if (x > YARD.xMin && x < YARD.xMax && z > YARD.zMin && z < YARD.zMax) continue;
     } else {

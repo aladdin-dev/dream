@@ -72,7 +72,7 @@ console.log('\nDesktop 1440×900');
     assert.ok(s.counts.trees >= 28, `trees=${s.counts.trees}`);
     assert.ok(s.counts.palms >= 4, `palms=${s.counts.palms}`);
     assert.ok(s.counts.flowers >= 90, `flowers=${s.counts.flowers}`);
-    assert.ok(s.counts.fish >= 18, `fish=${s.counts.fish}`);
+    assert.equal(s.counts.fish, 12);
     assert.equal(s.qualityTier, 'high');
     assert.ok(s.pixelRatio <= 2);
     assert.equal(s.shadowMapSize, 2048);
@@ -169,6 +169,29 @@ console.log('\nDesktop 1440×900');
     assert.ok(Math.abs(s.cameraDistance - baseline.cameraDistance) < 0.12, `distance ${s.cameraDistance} vs ${baseline.cameraDistance}`);
     assert.ok(shortestAngle(s.azimuthDeg, baseline.azimuthDeg) < 0.5, `azimuth ${s.azimuthDeg} vs ${baseline.azimuthDeg}`);
     assert.ok(Math.abs(s.polarDeg - baseline.polarDeg) < 0.3, 'polar restored');
+  });
+
+  await step('desktop: камеру можно опустить к самой воде, но не под неё', async () => {
+    await page.click('[data-testid="reset-view"]');
+    await page.waitForTimeout(400);
+    const before = await stats(page);
+    for (let i = 0; i < 4; i++) {
+      await page.mouse.move(720, 470);
+      await page.mouse.down();
+      await page.mouse.move(720, 230, { steps: 14 });
+      await page.mouse.up();
+      await page.waitForTimeout(260);
+    }
+    await page.waitForTimeout(450);
+    const low = await stats(page);
+    assert.ok(low.polarDeg > before.polarDeg + 15, `polar ${before.polarDeg} → ${low.polarDeg}`);
+    assert.ok(low.polarDeg > 88, `should look almost horizontally, polar=${low.polarDeg}`);
+    assert.ok(low.cameraHeight >= 0.44, `camera dipped below the water guard: y=${low.cameraHeight}`);
+    assert.ok(low.cameraHeight <= 0.7, `camera should skim the water, y=${low.cameraHeight}`);
+    await page.click('[data-testid="reset-view"]');
+    await page.waitForTimeout(450);
+    const restored = await stats(page);
+    assert.ok(restored.cameraHeight > 10, `reset should restore the high overview, y=${restored.cameraHeight}`);
   });
 
   await step('desktop: день и ночь плавно переключаются, не сбивая ракурс', async () => {
@@ -321,6 +344,67 @@ console.log('\nMobile 390×844 (touch)');
     assert.ok(box && box.x >= 0 && box.x + box.width <= 390.5 && box.y >= 0 && box.y + box.height <= 844.5, `sheet box ${JSON.stringify(box)}`);
     await page.tap('[data-testid="close-info"]');
     await page.waitForSelector('[data-testid="info-sheet"]', { state: 'detached' });
+  });
+
+  await step('mobile: щипок по яхте фокусирует её, камера опускается к воде и не уходит под неё', async () => {
+    await page.tap('[data-testid="reset-view"]');
+    await page.waitForTimeout(500);
+    const pinch = async (cx, cy, startHalf, spread) => {
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [
+          { x: cx - startHalf, y: cy, id: 1 },
+          { x: cx + startHalf, y: cy, id: 2 },
+        ],
+      });
+      for (let i = 1; i <= 12; i++) {
+        const d = (i / 12) * spread;
+        await client.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [
+            { x: cx - startHalf - d, y: cy, id: 1 },
+            { x: cx + startHalf + d, y: cy, id: 2 },
+          ],
+        });
+        await page.waitForTimeout(20);
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(550);
+    };
+
+    // The yacht sits here in the fitted 390×844 view. A pinch over it moves
+    // the camera towards it, and on release the picked prop becomes the orbit
+    // centre. The following pinch then reaches the close-up limit around it.
+    await pinch(178.5, 600.5, 30, 110);
+    const focused = await stats(page);
+    assert.ok(focused.targetX > 5 && focused.targetZ > 7, `focus target ${focused.targetX},${focused.targetZ}`);
+    await pinch(195, 430, 30, 110);
+    const close = await stats(page);
+    assert.ok(close.cameraDistance <= 5.6, `distance=${close.cameraDistance}`);
+    assert.ok(close.cameraHeight > 3, `camera should approach from above the deck, y=${close.cameraHeight}`);
+
+    // One-finger drag upward tilts the view down towards the waterline.
+    for (let round = 0; round < 3; round++) {
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 195, y: 470, id: 1 }] });
+      for (let i = 1; i <= 14; i++) {
+        await client.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: 195, y: 470 - (i / 14) * 220, id: 1 }],
+        });
+        await page.waitForTimeout(18);
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(420);
+    }
+    const low = await stats(page);
+    assert.ok(low.cameraDistance <= 5.6, `distance after tilt=${low.cameraDistance}`);
+    assert.ok(low.polarDeg > 95, `should look up from the waterline, polar=${low.polarDeg}`);
+    assert.ok(low.cameraHeight >= 0.44, `camera dipped below the water guard: y=${low.cameraHeight}`);
+    assert.ok(low.cameraHeight <= 0.65, `camera should skim the water, y=${low.cameraHeight}`);
+    assert.ok(low.targetX > 5 && low.targetZ > 7, 'yacht stays the orbit centre');
+    await page.screenshot({ path: path.join(outDir, 'e2e-mobile-yacht.png') });
+    await page.tap('[data-testid="reset-view"]');
+    await page.waitForTimeout(450);
   });
 
   await step('mobile: переключатель день/ночь работает касанием', async () => {

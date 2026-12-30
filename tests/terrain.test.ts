@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BEACH_LOUNGE,
   BRIDGE,
   BRIDGE_PATH,
   GAZEBO,
   HOUSE,
+  LIGHTHOUSE,
   MOUNTAIN_TRAIL,
   PALMS,
   PIER,
@@ -45,12 +47,24 @@ describe('рельеф острова', () => {
   });
 
   it('южный пляж полого спускается от плато к морю', () => {
-    const heights = [4.3, 4.8, 5.4, 5.9, 6.25].map((z) => groundHeight(4.2, z));
+    // Sample east of the sun-lounger shelf, which is levelled separately.
+    const heights = [4.3, 4.8, 5.4, 5.9, 6.25].map((z) => groundHeight(6.2, z));
     expect(heights[0]).toBeGreaterThan(1.3);
     for (let i = 1; i < heights.length; i++) expect(heights[i]).toBeLessThan(heights[i - 1]);
     expect(heights[heights.length - 1]).toBeLessThan(0.25);
     // Waterline: the shore gives way to the sea.
-    expect(sampleTerrain(4.2, 6.85).h).toBeLessThan(0);
+    expect(sampleTerrain(6.2, 6.85).h).toBeLessThan(0);
+  });
+
+  it('под лежаками вырезана ровная песчаная полка под подиум', () => {
+    const { x, z, padHalfW, padHalfD, padHeight, padBlend } = BEACH_LOUNGE;
+    for (const dx of [-padHalfW, 0, padHalfW]) {
+      for (const dz of [-padHalfD, 0, padHalfD]) {
+        expect(sampleTerrain(x + dx, z + dz).h).toBeLessThanOrEqual(padHeight + 1e-6);
+      }
+    }
+    // Beyond the blend the natural beach slope is untouched.
+    expect(sampleTerrain(x, z - padHalfD - padBlend - 0.2).h).toBeGreaterThan(padHeight + 0.2);
   });
 
   it('гора заметно выше домашней части и имеет каменистую вершину', () => {
@@ -65,6 +79,11 @@ describe('рельеф острова', () => {
     expect(peak.h).toBeGreaterThan(5.8);
     expect(peak.h - home.h).toBeGreaterThan(4);
     expect(sampleTerrain(peak.x, peak.z).lobe).toBe('mount');
+  });
+
+  it('маяк стоит на самой высокой части горы', () => {
+    expect(sampleTerrain(LIGHTHOUSE.x, LIGHTHOUSE.z).lobe).toBe('mount');
+    expect(groundHeight(LIGHTHOUSE.x, LIGHTHOUSE.z)).toBeGreaterThan(6);
   });
 
   it('на горе встречаются и крутые, и пологие участки', () => {

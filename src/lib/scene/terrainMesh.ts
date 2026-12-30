@@ -35,19 +35,19 @@ function terrainFaceColor(x: number, z: number, normalY: number): THREE.Color {
   const nA = fbm(x * 0.72 + 2.3, z * 0.72 - 3.1);
   const nB = valueNoise(x * 2.9 + 7.1, z * 2.9 + 1.7);
 
-  // Wet rim right at the waterline.
-  if (info.h < 0.08) return mix(PALETTE.wetSand, PALETTE.pebbleDark, nB * 0.35);
+  // Wet rim right at the sea waterline (not along the river).
+  if (info.riverDist > 0.14 && info.h < 0.08) return mix(PALETTE.wetSand, PALETTE.pebbleDark, nB * 0.35);
 
-  // Pebble and sand margin along the river.
-  if (info.riverDist > 0 && info.riverDist < 0.3 + nB * 0.12) {
-    const t = info.riverDist / 0.36;
-    return mix(mix(PALETTE.pebble, PALETTE.pebbleLight, nB), PALETTE.sand, t * 0.4);
+  // Only a narrow pebble seam at the very edge of the river; behind the foam
+  // line the bank keeps the normal colours of its half of the island.
+  if (info.riverDist > 0 && info.riverDist < 0.065 + nB * 0.035) {
+    return mix(mix(PALETTE.pebble, PALETTE.pebbleLight, nB), PALETTE.sand, 0.25);
   }
 
   if (info.lobe === 'home') {
     const sandThreshold = (0.93 - 0.265 * info.sea) + (nB - 0.5) * 0.055 + (nA - 0.5) * 0.03;
     const isSeawardSand = info.d > sandThreshold;
-    const isLowSand = info.h < 0.14 + 0.05 * nB;
+    const isLowSand = info.riverDist > 0.45 && info.h < 0.14 + 0.05 * nB;
     if (isSeawardSand || isLowSand) {
       const p = PALETTE;
       if (info.h < 0.2 + nB * 0.06) return mix(PALETTE.wetSand, PALETTE.sand, 0.35 + nB * 0.25);
@@ -73,7 +73,7 @@ function terrainFaceColor(x: number, z: number, normalY: number): THREE.Color {
     return mixMany(PALETTE.rock, nB);
   }
 
-  if (info.h < 0.42) {
+  if (info.h < 0.42 && info.riverDist > 0.42) {
     return nB > 0.55 ? mix(PALETTE.pebbleLight, PALETTE.pebble, nA) : mix(PALETTE.rock[2], PALETTE.rock[0], nB);
   }
 
@@ -89,7 +89,6 @@ function terrainFaceColor(x: number, z: number, normalY: number): THREE.Color {
 
 interface GridVertex {
   valid: boolean;
-  lobe: 'home' | 'mount' | null;
   h: number;
 }
 
@@ -112,8 +111,10 @@ export function createTerrainMesh(): THREE.Mesh {
       const x = xMin + i * step;
       const z = zMin + j * step;
       const info = sampleTerrain(x, z);
-      const valid = info.d <= 1.045 && info.d < 1.5 && info.riverDist > 0.035 && info.h > -0.02;
-      grid[j * (nx + 1) + i] = { valid, lobe: valid ? info.lobe : null, h: info.h };
+      // The mesh stays continuous under the river and along its banks. The
+      // river ribbon and the ocean plane hide the bed below the waterline.
+      const valid = info.d <= 1.055;
+      grid[j * (nx + 1) + i] = { valid, h: info.h };
     }
   }
 
@@ -143,9 +144,6 @@ export function createTerrainMesh(): THREE.Mesh {
       const v01 = grid[(j + 1) * (nx + 1) + i];
       const v11 = grid[(j + 1) * (nx + 1) + i + 1];
       if (!v00.valid || !v10.valid || !v01.valid || !v11.valid) continue;
-      const lobe = v00.lobe;
-      if (v10.lobe !== lobe || v01.lobe !== lobe || v11.lobe !== lobe) continue;
-
       const p00: [number, number, number] = [x0, v00.h, z0];
       const p10: [number, number, number] = [x1, v10.h, z0];
       const p01: [number, number, number] = [x0, v01.h, z1];
@@ -185,9 +183,11 @@ export function createTerrainMesh(): THREE.Mesh {
 /** Bright turquoise river ribbon that fills the carved channel. */
 export function createRiver(timeUniform: { value: number }): { mesh: THREE.Mesh; material: THREE.ShaderMaterial } {
   const segments = 130;
-  const across = 2;
+  const across = 4;
   const positions: number[] = [];
   const uvs: number[] = [];
+  const channelDists: number[] = [];
+  const halfWidths: number[] = [];
   const indices: number[] = [];
   const zMin = RIVER.zMin;
   const zMax = RIVER.zMax;
@@ -196,11 +196,17 @@ export function createRiver(timeUniform: { value: number }): { mesh: THREE.Mesh;
     const v = i / segments;
     const z = zMin + (zMax - zMin) * v;
     const xc = riverX(z);
-    const half = riverHalfWidth(z) + 0.16;
+    const halfWidth = riverHalfWidth(z);
+    // The ribbon reaches a little past the channel so low banks are tucked
+    // under the water; the shader uses the true channel edge for foam.
+    const half = halfWidth + 0.16;
     for (let j = 0; j <= across; j++) {
       const u = j / across;
-      positions.push(xc + (u * 2 - 1) * half, 0.052, z);
+      const xOffset = (u * 2 - 1) * half;
+      positions.push(xc + xOffset, 0.052, z);
       uvs.push(u, v);
+      channelDists.push(Math.abs(xOffset) - halfWidth);
+      halfWidths.push(halfWidth);
     }
   }
   for (let i = 0; i < segments; i++) {
@@ -215,6 +221,8 @@ export function createRiver(timeUniform: { value: number }): { mesh: THREE.Mesh;
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aChannelDist', new THREE.Float32BufferAttribute(channelDists, 1));
+  geo.setAttribute('aHalfWidth', new THREE.Float32BufferAttribute(halfWidths, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -231,12 +239,18 @@ export function createRiver(timeUniform: { value: number }): { mesh: THREE.Mesh;
       uniform float uTime;
       varying vec2 vUv;
       varying vec3 vWorld;
+      attribute float aChannelDist;
+      attribute float aHalfWidth;
+      varying float vChannelDist;
+      varying float vHalfWidth;
       void main() {
         vec3 p = position;
         vec4 wp = modelMatrix * vec4(p, 1.0);
         wp.y += sin(wp.z * 7.0 - uTime * 2.0 + wp.x * 5.0) * 0.012;
         vUv = uv;
         vWorld = wp.xyz;
+        vChannelDist = aChannelDist;
+        vHalfWidth = aHalfWidth;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -249,6 +263,8 @@ export function createRiver(timeUniform: { value: number }): { mesh: THREE.Mesh;
       uniform float uGlint;
       varying vec2 vUv;
       varying vec3 vWorld;
+      varying float vChannelDist;
+      varying float vHalfWidth;
 
       float hash21(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -265,10 +281,12 @@ export function createRiver(timeUniform: { value: number }): { mesh: THREE.Mesh;
 
       void main() {
         vec2 p = vWorld.xz;
-        float edgeDist = min(vUv.x, 1.0 - vUv.x);
-        float centre = smoothstep(0.0, 0.5, edgeDist);
-        vec3 color = mix(uShallow, uMid, smoothstep(0.0, 0.38, centre));
-        color = mix(color, uDeep, smoothstep(0.2, 0.5, centre) * 0.65);
+        // Distance measured inwards from the true river bank, not from the
+        // ribbon edge (which deliberately extends a little onto the bank).
+        float inside = max(0.0, -vChannelDist);
+        float insideN = clamp(inside / max(vHalfWidth, 0.001), 0.0, 1.0);
+        vec3 color = mix(uShallow, uMid, smoothstep(0.0, 0.55, insideN));
+        color = mix(color, uDeep, smoothstep(0.25, 0.95, insideN) * 0.55);
 
         // Slow drifting current streaks.
         float n = vnoise(vec2(p.x * 4.2, p.y * 9.0 - uTime * 0.28));
@@ -284,16 +302,23 @@ export function createRiver(timeUniform: { value: number }): { mesh: THREE.Mesh;
         // Lace of white foam hugging each bank.
         float fn = vnoise(vec2(p.y * 16.0 - uTime * 0.55, p.x * 3.0));
         float fn2 = vnoise(vec2(p.y * 34.0 + uTime * 0.9, p.x * 8.0 + 4.0));
-        float threshold = 0.075 + fn * 0.055 + 0.022 * sin(p.y * 12.0 - uTime * 2.2);
-        float open = smoothstep(0.045, 0.10, vUv.y) * smoothstep(0.955, 0.90, vUv.y);
-        float foam = smoothstep(threshold, threshold - 0.035, edgeDist);
+        float threshold = 0.07 + fn * 0.05 + 0.02 * sin(p.y * 12.0 - uTime * 2.2);
+        // Suppress foam in the last stretch before both mouths so no white
+        // river lines trail out into the sea.
+        float open = smoothstep(0.05, 0.11, vUv.y) * smoothstep(0.95, 0.89, vUv.y);
+        // Foam lives strictly inside the water, so the shore behind it is
+        // always visible as land of the corresponding island half.
+        float foam = smoothstep(threshold, threshold - 0.035, inside);
         foam *= smoothstep(0.3, 0.7, fn2 + 0.42 * open) * open;
         // Thin contact line right at the edge for a crisp bank.
-        foam = max(foam, smoothstep(0.028, 0.0, edgeDist) * open * 0.7);
+        foam = max(foam, smoothstep(0.026, 0.0, inside) * open * 0.65);
         color = mix(color, uFoam, clamp(foam, 0.0, 1.0) * 0.88);
 
-        // Fade gently where the river rejoins the sea.
-        float alpha = smoothstep(0.0, 0.085, vUv.y) * smoothstep(1.0, 0.915, vUv.y);
+        // Fade gently where the river rejoins the sea, and never paint water
+        // or foam beyond the channel onto the bank.
+        float ends = smoothstep(0.0, 0.025, vUv.y) * smoothstep(1.0, 0.975, vUv.y);
+        float bankFade = 1.0 - smoothstep(0.02, 0.12, vChannelDist);
+        float alpha = ends * bankFade;
         gl_FragColor = vec4(color, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

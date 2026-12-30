@@ -7,6 +7,7 @@ import { createFish } from './fish';
 import { createFlora } from './flora';
 import { createGazebo } from './gazebo';
 import { createHouse } from './house';
+import { createLighthouse } from './lighthouse';
 import { createHousePaths, createMountainTrail } from './paths';
 import { createPierAndYacht } from './pierYacht';
 import { createBeachLounge, createBirds, createButterflies, createChimneySmoke, createLookoutBench, createRocks } from './props';
@@ -25,6 +26,11 @@ export interface IslandStats {
   dprCap: number;
   shadowMapSize: number;
   cameraDistance: number;
+  /** Current camera height above sea level (y = 0). Never allowed below the water guard. */
+  cameraHeight: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
   azimuthDeg: number;
   polarDeg: number;
   autoRotate: boolean;
@@ -76,6 +82,10 @@ interface FitSolution {
 }
 
 const INITIAL_AZIMUTH = 0.64;
+
+/** Portrait phones have a much narrower horizontal field of view, so keep a
+ *  little more distance when orbiting a close-up prop like the yacht. */
+const minDistanceForAspect = (aspect: number): number => (aspect < 0.8 ? 5.5 : 4);
 
 /**
  * Numerically frames the island inside the UI-safe part of the viewport,
@@ -188,7 +198,7 @@ function collectFitPoints(scene: THREE.Scene): THREE.Vector3[] {
         }
         return;
       }
-      if (mesh.name === 'river' || mesh.name.startsWith('yacht-ripple')) return;
+      if (mesh.name === 'river' || mesh.name.startsWith('yacht-ripple') || mesh.name === 'lighthouse-beam') return;
       // Tiny scattered details never define the silhouette; skipping them keeps
       // the fit computation fast without changing the framing.
       if (/^(?:flower-|grass-tufts|meadow-specks|lily-pads|fence-pickets)/.test(mesh.name)) return;
@@ -211,6 +221,44 @@ function collectFitPoints(scene: THREE.Scene): THREE.Vector3[] {
     });
   }
   return points;
+}
+
+/** Objects that can become the focus of the camera (bounding-box picking). */
+const FOCUS_OBJECT_NAMES = [
+  'yacht',
+  'dream-house',
+  'gazebo',
+  'lighthouse',
+  'garden-bridge',
+  'beach-lounge',
+  'lookout-bench',
+] as const;
+
+interface FocusBox {
+  box: THREE.Box3;
+  center: THREE.Vector3;
+}
+
+/**
+ * Bounding boxes of the main props for cheap cursor focus picking. Rotating
+ * lighthouse beams and yacht ripples are ignored so boxes stay stable.
+ */
+function collectFocusBoxes(scene: THREE.Scene): FocusBox[] {
+  const result: FocusBox[] = [];
+  scene.updateMatrixWorld(true);
+  for (const name of FOCUS_OBJECT_NAMES) {
+    const root = scene.getObjectByName(name);
+    if (!root) continue;
+    const box = new THREE.Box3();
+    root.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (mesh.name === 'lighthouse-beam' || mesh.name.startsWith('yacht-ripple')) return;
+      box.expandByObject(mesh);
+    });
+    if (!box.isEmpty()) result.push({ box, center: box.getCenter(new THREE.Vector3()) });
+  }
+  return result;
 }
 
 function prefersReducedMotion(): boolean {
@@ -267,11 +315,11 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
 
   const scene = new THREE.Scene();
   scene.name = 'dream-island-scene';
-  scene.fog = new THREE.FogExp2('#c4e8f4', 0.0021);
+  scene.fog = new THREE.FogExp2('#bfe3f7', 0.0004);
 
   const initialW = Math.max(1, canvas.clientWidth || window.innerWidth);
   const initialH = Math.max(1, canvas.clientHeight || window.innerHeight);
-  const camera = new THREE.PerspectiveCamera(36, initialW / initialH, 0.4, 600);
+  const camera = new THREE.PerspectiveCamera(36, initialW / initialH, 0.4, 3200);
 
   const timeUniform = { value: 0 };
   const env = createEnvironment(timeUniform);
@@ -320,6 +368,8 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
   scene.add(bench);
   const lounge = createBeachLounge();
   scene.add(lounge);
+  const lighthouse = createLighthouse();
+  scene.add(lighthouse.group);
 
   const smoke = createChimneySmoke(house.smokeOrigin);
   smoke.setPixelRatio(pixelRatio);
@@ -367,6 +417,7 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
   for (const p of bridge.lanternGlowAnchors) addGlow(p, 0.85);
   addGlow(pierYacht.mastLightWorld, 1.4);
   for (const p of pierYacht.cabinGlowAnchors) addGlow(p, 1.15, 'window');
+  addGlow(lighthouse.beaconWorld, 2.1);
 
   const porchLight = new THREE.PointLight('#ffc27a', 0, 5.5, 2);
   porchLight.position.copy(house.lanternWorld).add(new THREE.Vector3(0, -0.12, 0.38));
@@ -374,7 +425,9 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
   gazeboLight.position.copy(gazebo.interiorLightWorld);
   const mastPointLight = new THREE.PointLight('#ffe1b0', 0, 5.5, 2);
   mastPointLight.position.copy(pierYacht.mastLightWorld).add(new THREE.Vector3(0, -0.16, 0));
-  scene.add(porchLight, gazeboLight, mastPointLight);
+  const lighthouseLight = new THREE.PointLight('#ffe0a0', 0, 8, 2);
+  lighthouseLight.position.copy(lighthouse.beaconWorld).add(new THREE.Vector3(0, -0.05, 0));
+  scene.add(porchLight, gazeboLight, mastPointLight, lighthouseLight);
 
   const cabinGlassDayColor = new THREE.Color('#173847');
   const cabinGlassNightColor = new THREE.Color('#ffd28a');
@@ -425,6 +478,7 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
     yachtGlass.roughness = THREE.MathUtils.lerp(0.14, 0.34, mix);
     yachtGlass.metalness = THREE.MathUtils.lerp(0.4, 0.12, mix);
     pierYacht.mastLightMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.25, 3.4, mix);
+    lighthouse.setNight(mix);
 
     lampGlowMaterial.opacity = mix * 0.82;
     windowGlowMaterial.opacity = mix * 0.34;
@@ -434,34 +488,155 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
     porchLight.intensity = mix * 7.5;
     gazeboLight.intensity = mix * 11;
     mastPointLight.intensity = mix * 8;
+    lighthouseLight.intensity = mix * 10;
   };
   applyTimeOfDay(0);
 
   scene.updateMatrixWorld(true);
   const fitPoints = collectFitPoints(scene);
+  const focusBoxes = collectFocusBoxes(scene);
+  const terrainForFocus = scene.getObjectByName('island-terrain') as THREE.Mesh | null;
+  const focusRaycaster = new THREE.Raycaster();
+  const focusNdc = new THREE.Vector2();
+  const focusHit = new THREE.Vector3();
+  const focusCandidate = new THREE.Vector3();
 
   // ---- Controls -------------------------------------------------------------
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.065;
-  controls.enablePan = false;
+  // Panning lets visitors bring any prop (most importantly the yacht) to the
+  // orbit centre; the target stays bounded near the island by maxTargetRadius.
+  controls.enablePan = true;
+  controls.panSpeed = 0.7;
+  controls.screenSpacePanning = true;
   controls.rotateSpeed = 0.58;
   controls.zoomSpeed = 0.8;
-  controls.minDistance = 7.5;
+  // Close inspection of the yacht and props is welcome; 4 m is close enough
+  // to see the deck, lettering and mast while keeping the camera outside the
+  // rigging. zoomToCursor makes wheel / pinch approach the pointer (on touch
+  // the middle of the pinch); a finished pinch re-centres the orbit on the
+  // picked prop (see focusAtScreen), so the yacht becomes the orbit centre.
+  controls.minDistance = minDistanceForAspect(initialW / initialH);
   controls.maxDistance = 68;
   controls.minPolarAngle = 0.32;
-  controls.maxPolarAngle = 1.47;
+  controls.maxPolarAngle = 2.5;
+  controls.zoomToCursor = true;
+  controls.maxTargetRadius = 16;
   controls.autoRotate = !reducedMotion;
   controls.autoRotateSpeed = 0.3;
   controls.touches.ONE = THREE.TOUCH.ROTATE;
-  controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
+  // Pure two-finger dolly (pan is disabled): the island must not rotate while
+  // pinching, otherwise zoom-to-cursor drifts and the focus slides past the
+  // yacht. Rotation is a comfortable one-finger gesture.
+  controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
   controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
   controls.mouseButtons.MIDDLE = THREE.MOUSE.DOLLY;
-  controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+  controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
 
   let hasInteracted = false;
   let aspect = initialW / initialH;
   const initialPolar = aspect < 0.8 ? 1.08 : 1.12;
+
+  // Raycast a point under the visitor's fingers and make it the new orbit
+  // centre. This is what lets a phone user pinch directly on the yacht and
+  // end up orbiting around the yacht instead of the middle of the island.
+  const focusAtScreen = (clientX: number, clientY: number): void => {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    focusNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    focusRaycaster.setFromCamera(focusNdc, camera);
+    const ray = focusRaycaster.ray;
+    let bestDistance = Infinity;
+    let bestCenter: THREE.Vector3 | null = null;
+
+    for (const item of focusBoxes) {
+      const hit = ray.intersectBox(item.box, focusHit);
+      if (!hit) continue;
+      const dist = hit.distanceTo(camera.position);
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestCenter = item.center;
+      }
+    }
+    if (terrainForFocus) {
+      const hits = focusRaycaster.intersectObject(terrainForFocus, false);
+      if (hits.length && hits[0].distance < bestDistance) {
+        bestDistance = hits[0].distance;
+        bestCenter = hits[0].point;
+      }
+    }
+    // Open water fallback: the sea surface plane.
+    if (Math.abs(ray.direction.y) > 1e-5) {
+      const tOcean = (0.12 - ray.origin.y) / ray.direction.y;
+      if (tOcean > 0 && tOcean < bestDistance) {
+        focusCandidate.copy(ray.origin).addScaledVector(ray.direction, tOcean);
+        bestDistance = tOcean;
+        bestCenter = focusCandidate;
+      }
+    }
+    if (!bestCenter) return;
+    const target = controls.target.copy(bestCenter);
+    // Same bounds as interactive zooming: near the island, above the water.
+    const offset = target.clone().sub(controls.cursor);
+    if (offset.length() > controls.maxTargetRadius) {
+      target.copy(controls.cursor).addScaledVector(offset.normalize(), controls.maxTargetRadius);
+    }
+    target.y = Math.max(target.y, 0.12);
+    camera.lookAt(target);
+    controls.update();
+  };
+
+  // Pinch-to-focus: after a two-finger zoom-in the point under the fingers
+  // becomes the orbit centre. Pure two-finger drags (pan) are left alone.
+  const touchPoints = new Map<number, { x: number; y: number }>();
+  let pinchActive = false;
+  let pinchStartDist = 0;
+  let pinchLastDist = 0;
+  let pinchMidX = 0;
+  let pinchMidY = 0;
+  let focusTimer = 0;
+  const readPinch = (): void => {
+    const pts = [...touchPoints.values()];
+    if (pts.length < 2) return;
+    const [a, b] = pts;
+    pinchMidX = (a.x + b.x) / 2;
+    pinchMidY = (a.y + b.y) / 2;
+    pinchLastDist = Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  const onTouchPointerDown = (event: PointerEvent): void => {
+    if (event.pointerType === 'mouse') return;
+    touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touchPoints.size === 2) {
+      pinchActive = true;
+      readPinch();
+      pinchStartDist = pinchLastDist;
+    } else if (touchPoints.size > 2) {
+      pinchActive = false;
+    }
+  };
+  const onTouchPointerMove = (event: PointerEvent): void => {
+    if (!touchPoints.has(event.pointerId)) return;
+    touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinchActive) readPinch();
+  };
+  const onTouchPointerDone = (event: PointerEvent): void => {
+    if (!touchPoints.has(event.pointerId)) return;
+    const zoomedIn = pinchActive && pinchLastDist > pinchStartDist + 14;
+    const midX = pinchMidX;
+    const midY = pinchMidY;
+    touchPoints.delete(event.pointerId);
+    if (pinchActive && zoomedIn) {
+      // Let OrbitControls finish applying the last dolly event first.
+      window.clearTimeout(focusTimer);
+      focusTimer = window.setTimeout(() => focusAtScreen(midX, midY), 35);
+    }
+    if (touchPoints.size < 2) pinchActive = false;
+  };
+  canvas.addEventListener('pointerdown', onTouchPointerDown);
+  canvas.addEventListener('pointermove', onTouchPointerMove);
+  window.addEventListener('pointerup', onTouchPointerDone);
+  window.addEventListener('pointercancel', onTouchPointerDone);
 
   const applyFit = (fit: FitSolution, resetInteraction = false): void => {
     camera.fov = fit.fov;
@@ -470,6 +645,7 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
     controls.target.copy(fit.target);
     camera.position.copy(fit.position);
     controls.maxDistance = Math.max(68, fit.distance * 1.25);
+    controls.minDistance = minDistanceForAspect(aspect);
     camera.lookAt(fit.target);
     controls.update();
     if (resetInteraction) hasInteracted = false;
@@ -573,6 +749,7 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
       applyFit(fit, false);
     } else {
       aspect = w / h;
+      controls.minDistance = minDistanceForAspect(aspect);
       resizeRenderer();
     }
   };
@@ -622,6 +799,7 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
     smoke.update(elapsed);
     birds.update(elapsed);
     butterflies.update(elapsed);
+    lighthouse.update(elapsed);
     env.sky.position.copy(camera.position);
 
     let shadowsDirty = false;
@@ -637,7 +815,29 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
     }
     if (shadowsDirty) renderer.shadowMap.needsUpdate = true;
 
+    // Keep the camera above the water at every zoom level and orbit angle.
+    // For a given target height and distance, camera.y = target.y + dist*cos(phi),
+    // so we derive the largest allowed polar angle from a minimum height. When
+    // the target sits high on the mountain the camera may legitimately dip
+    // below it (and even below its height) as long as it stays above the sea.
+    // The target itself is not clamped here: zoom-to-cursor briefly leaves it
+    // along the old view axis, and pinching must stay anchored to the object
+    // under the fingers until the pinch ends and the focus is committed.
+    const MIN_CAMERA_HEIGHT = 0.45;
+    const orbitDistance = Math.max(0.001, camera.position.distanceTo(controls.target));
+    const cosLimit = THREE.MathUtils.clamp((MIN_CAMERA_HEIGHT - controls.target.y) / orbitDistance, -0.995, 0.985);
+    controls.maxPolarAngle = THREE.MathUtils.clamp(
+      Math.acos(cosLimit),
+      controls.minPolarAngle + 0.04,
+      Math.PI - 0.1,
+    );
     controls.update(dt);
+    // Hard safety net for fast pinch/zoom events that changed the target in
+    // the same frame.
+    if (camera.position.y < MIN_CAMERA_HEIGHT) {
+      camera.position.y = MIN_CAMERA_HEIGHT;
+      camera.lookAt(controls.target);
+    }
     renderer.render(scene, camera);
 
     lastStats = {
@@ -692,6 +892,10 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
       dprCap,
       shadowMapSize: shadowSize,
       cameraDistance: Number(sph.radius.toFixed(2)),
+      cameraHeight: Number(camera.position.y.toFixed(2)),
+      targetX: Number(controls.target.x.toFixed(2)),
+      targetY: Number(controls.target.y.toFixed(2)),
+      targetZ: Number(controls.target.z.toFixed(2)),
       azimuthDeg: Number(THREE.MathUtils.radToDeg(sph.theta).toFixed(1)),
       polarDeg: Number(THREE.MathUtils.radToDeg(sph.phi).toFixed(1)),
       autoRotate: controls.autoRotate,
@@ -715,6 +919,11 @@ export async function createDreamIsland(options: CreateDreamIslandOptions): Prom
     renderer.setAnimationLoop(null);
     window.removeEventListener('resize', handleResize);
     window.visualViewport?.removeEventListener('resize', handleResize);
+    window.removeEventListener('pointerup', onTouchPointerDone);
+    window.removeEventListener('pointercancel', onTouchPointerDone);
+    window.clearTimeout(focusTimer);
+    canvas.removeEventListener('pointerdown', onTouchPointerDown);
+    canvas.removeEventListener('pointermove', onTouchPointerMove);
     resizeObserver?.disconnect();
     document.removeEventListener('visibilitychange', onVisibility);
     canvas.removeEventListener('keydown', onKeyDown);

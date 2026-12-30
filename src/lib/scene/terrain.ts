@@ -1,4 +1,4 @@
-import { HOME_ISLAND, MOUNTAIN_ISLAND, RIVER } from './config';
+import { BEACH_LOUNGE, HOME_ISLAND, MOUNTAIN_ISLAND, RIVER } from './config';
 
 export type LobeName = 'home' | 'mount';
 
@@ -85,7 +85,13 @@ export function fbm(x: number, z: number): number {
 /** Evaluates the bank factor that lowers land next to the river. */
 function bankFactor(riverDist: number): number {
   if (riverDist <= 0) return 0;
-  return 0.16 + 0.84 * smoothstep(0, RIVER.bankWidth, riverDist);
+  return smoothstep(0, RIVER.bankWidth, riverDist);
+}
+
+/** Depth of the river bed. Inside the island the banks meet the water at y=0
+ *  and slope smoothly under the river ribbon, so the mesh is continuous. */
+function riverBedHeight(riverDist: number): number {
+  return -0.68 * smoothstep(0, 0.34, Math.max(0, -riverDist));
 }
 
 /**
@@ -117,13 +123,25 @@ export function sampleTerrain(x: number, z: number): TerrainInfo {
       h = -0.78 * smoothstep(1.035, 1.18, d);
     }
 
-    // Carve the channel only through the island itself. Outside the coast the
-    // natural underwater falloff must remain, otherwise the ocean shader would
-    // draw a phantom river continuing across the open sea.
-    if (riverDist <= 0) {
-      if (d <= 1.045) h = -0.62;
-    } else if (d <= 1.045) {
+    // The channel only cuts through dry land. Inside the river the terrain
+    // continues as a smooth bed (hidden under the water ribbon), and outside
+    // the channel it rises continuously from the waterline into the bank.
+    if (d <= 1.035 && riverDist <= 0) {
+      // Shallows smoothly at the coast, then reaches full depth inside.
+      h = riverBedHeight(riverDist) * smoothstep(1.035, 0.95, d);
+    } else if (d <= 1.035) {
       h *= bankFactor(riverDist);
+    }
+
+    // Small level shelf for the beach sun-lounger podium. Only terrain above
+    // the shelf height is cut down and smoothly blended into the surrounding
+    // beach, so the shoreline and the sea are left untouched.
+    const padDx = Math.max(Math.abs(x - BEACH_LOUNGE.x) - BEACH_LOUNGE.padHalfW, 0);
+    const padDz = Math.max(Math.abs(z - BEACH_LOUNGE.z) - BEACH_LOUNGE.padHalfD, 0);
+    const padDist = Math.hypot(padDx, padDz);
+    if (padDist < BEACH_LOUNGE.padBlend && h > BEACH_LOUNGE.padHeight) {
+      const padMix = 1 - smoothstep(0, BEACH_LOUNGE.padBlend, padDist);
+      h = lerp(h, BEACH_LOUNGE.padHeight, padMix);
     }
 
     return { h, lobe, d, theta, sea, edge, riverDist, peak: 0, greenStart };
@@ -153,9 +171,9 @@ export function sampleTerrain(x: number, z: number): TerrainInfo {
     h = -0.78 * smoothstep(1.035, 1.18, d);
   }
 
-  if (riverDist <= 0) {
-    if (d <= 1.045) h = -0.62;
-  } else if (d <= 1.045) {
+  if (d <= 1.035 && riverDist <= 0) {
+    h = riverBedHeight(riverDist) * smoothstep(1.035, 0.95, d);
+  } else if (d <= 1.035) {
     h *= bankFactor(riverDist);
   }
 
@@ -190,5 +208,5 @@ export const WORLD_BOUNDS = {
   mapXMax: 16.5,
   mapZMin: -11,
   mapZMax: 14.5,
-  plumeRadius: 170,
+  plumeRadius: 1400,
 } as const;

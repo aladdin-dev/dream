@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { RIVER } from './config';
 import { WORLD_BOUNDS } from './terrain';
-import { clamp, sampleTerrain } from './terrain';
+import { clamp, riverHalfWidth, riverX, sampleTerrain } from './terrain';
 import { mulberry32, randomRange, mergeColored, trs, TAU } from './utils';
 
 export interface EnvironmentHandles {
@@ -58,29 +59,29 @@ const C = (hex: string): THREE.Color => new THREE.Color(hex);
 /** Sunlit palette. The horizon is deliberately bluer and cleaner than before
  *  so the air feels crisp rather than hazy. */
 const DAY: Palette = {
-  skyZenith: C('#3c91da'),
-  skyHorizon: C('#c4e8f4'),
-  skyHorizonWarm: C('#ffe0b4'),
-  skySun: C('#fff0c8'),
-  skyBelow: C('#b5deeb'),
-  oceanDeep: C('#0b5f9c'),
-  oceanMid: C('#1397c5'),
-  oceanShallow: C('#55dbcf'),
+  skyZenith: C('#3d92dc'),
+  skyHorizon: C('#bfe3f7'),
+  skyHorizonWarm: C('#c6e7f8'),
+  skySun: C('#fff1ce'),
+  skyBelow: C('#b2dcef'),
+  oceanDeep: C('#0d5b91'),
+  oceanMid: C('#178fb9'),
+  oceanShallow: C('#50d6cb'),
   oceanFoam: C('#ffffff'),
-  oceanHorizon: C('#c4e8f4'),
-  oceanSpec: C('#fff2cd'),
+  oceanHorizon: C('#bfe3f7'),
+  oceanSpec: C('#fff1cc'),
   sunLight: C('#fff0cf'),
   hemiSky: C('#d6efff'),
   hemiGround: C('#b9a47d'),
   ambientColor: C('#d8ecff'),
-  fogColor: C('#c4e8f4'),
+  fogColor: C('#bfe3f7'),
   cloudColor: C('#ffffff'),
   cloudEmissive: C('#fff4df'),
-  oceanGlint: 1,
+  oceanGlint: 0.55,
   sunIntensity: 2.65,
   hemiIntensity: 1.05,
   ambientIntensity: 0.16,
-  fogDensity: 0.0021,
+  fogDensity: 0.0004,
   exposure: 1.06,
   cloudEmissiveIntensity: 0.22,
   stars: 0,
@@ -112,7 +113,7 @@ const NIGHT: Palette = {
   sunIntensity: 1.72,
   hemiIntensity: 0.74,
   ambientIntensity: 0.24,
-  fogDensity: 0.003,
+  fogDensity: 0.0012,
   exposure: 1.0,
   cloudEmissiveIntensity: 0.1,
   stars: 1,
@@ -133,7 +134,15 @@ function createHeightMapTexture(): { texture: THREE.DataTexture; rect: THREE.Vec
     const z = mapZMin + (j / (H - 1)) * (mapZMax - mapZMin);
     for (let i = 0; i < W; i++) {
       const x = mapXMin + (i / (W - 1)) * (mapXMax - mapXMin);
-      const h = sampleTerrain(x, z).h;
+      let h = sampleTerrain(x, z).h;
+      // The river is drawn by its own ribbon. Tell the ocean shader that the
+      // channel and the first strip of bank are deep water, otherwise its
+      // surf shader grows white crests and lacy foam along the river banks
+      // and trails them out of the river mouths into the open sea.
+      if (z > RIVER.zMin - 0.35 && z < RIVER.zMax + 0.35) {
+        const alongRiver = Math.abs(x - riverX(z)) - (riverHalfWidth(z) + 0.3);
+        if (alongRiver < 0) h = Math.min(h, -1.2);
+      }
       // Encode [-1.2 .. +0.05] into 0..1; 8 bits are plenty for smooth shading.
       const encoded = clamp((clamp(h, -1.2, 0.05) + 1.2) / 1.25, 0, 1);
       data[j * W + i] = Math.round(encoded * 255);
@@ -191,7 +200,7 @@ function createSky(sunDir: THREE.Vector3, timeUniform: { value: number }): { mes
       void main() {
         vec3 d = normalize(vDir);
         float y = d.y;
-        float grad = pow(clamp(y, 0.0, 1.0), 0.52);
+        float grad = pow(clamp(y, 0.0, 1.0), 0.4);
         vec3 col = mix(uHorizon, uZenith, grad);
         col = mix(col, uBelow, smoothstep(0.0, -0.16, y));
 
@@ -376,10 +385,6 @@ function createOcean(timeUniform: { value: number }, sunDir: THREE.Vector3): { m
         foam = clamp(foam, 0.0, 1.0);
         col = mix(col, uFoam, foam * 0.96);
 
-        // Keep the mid-distance water crisp; only the far horizon melts into haze.
-        float camDist = length(vWorld.xz - cameraPosition.xz);
-        col = mix(col, uHorizon, smoothstep(82.0, 194.0, camDist));
-
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -462,6 +467,9 @@ function createCloudGroup(): { group: THREE.Group; material: THREE.MeshStandardM
 
 export function createEnvironment(timeUniform: { value: number }): EnvironmentHandles {
   const dayDir = new THREE.Vector3(-0.52, 0.68, 0.52).normalize();
+  // Daytime water gets its own sparkling path within the opening view, just
+  // like the night glint, without brightening the whole sea into haze.
+  const dayGlintDir = new THREE.Vector3(-0.85, 1.0, -0.85).normalize();
   // The invisible moon sits high above the island, slightly towards the viewer.
   const nightDir = new THREE.Vector3(0.2, 0.86, 0.48).normalize();
   // The water's reflection highlight uses the mirror direction that lays a soft
@@ -491,6 +499,7 @@ export function createEnvironment(timeUniform: { value: number }): EnvironmentHa
 
   const sky = createSky(sunDir, timeUniform);
   const ocean = createOcean(timeUniform, sunDir);
+  ocean.material.uniforms.uGlintDir.value.copy(dayGlintDir);
   const clouds = createCloudGroup();
 
   const fogColor = DAY.fogColor.clone();
@@ -527,7 +536,7 @@ export function createEnvironment(timeUniform: { value: number }): EnvironmentHa
     mixC(ou.uHorizon.value, DAY.oceanHorizon, NIGHT.oceanHorizon, t);
     mixC(ou.uSunColor.value, DAY.oceanSpec, NIGHT.oceanSpec, t);
     ou.uSunDir.value.copy(sunDir);
-    ou.uGlintDir.value.lerpVectors(dayDir, nightGlintDir, t).normalize();
+    ou.uGlintDir.value.lerpVectors(dayGlintDir, nightGlintDir, t).normalize();
     ou.uGlint.value = THREE.MathUtils.lerp(DAY.oceanGlint, NIGHT.oceanGlint, t);
 
     mixC(clouds.material.color, DAY.cloudColor, NIGHT.cloudColor, t);

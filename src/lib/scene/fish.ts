@@ -17,8 +17,9 @@ const FISH_COLORS = [
   '#62b8ff',
 ];
 
-const Z_MIN = -6.0;
-const Z_MAX = 5.95;
+// Fish stay strictly inside the real river channel, between the two mouths.
+const Z_MIN = -3.55;
+const Z_MAX = 5.75;
 
 interface FishState {
   seedZ: number;
@@ -94,7 +95,7 @@ export interface FishHandles {
 
 export function createFish(): FishHandles {
   const rng = mulberry32(808);
-  const count = 24;
+  const count = 12;
   const fish: FishState[] = [];
   for (let i = 0; i < count; i++) {
     fish.push({

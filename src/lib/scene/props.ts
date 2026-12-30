@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { MOUNTAIN_TRAIL } from './config';
+import { BEACH_LOUNGE, LIGHTHOUSE, MOUNTAIN_TRAIL } from './config';
 import { distanceToPolyline, xzCurve } from './paths';
 import { groundHeight, riverHalfWidth, riverX, sampleTerrain, terrainSlope } from './terrain';
 import { col, mergeColored, MeshMerger, mulberry32, pick, randomRange, setShadows, TAU, trs } from './utils';
@@ -62,6 +62,8 @@ export function createRocks(): THREE.Group {
     const info = sampleTerrain(x, z);
     if (info.lobe !== 'home' || info.sea < 0.6 || info.h < 0.05 || info.h > 1.25) continue;
     if (Math.abs(x - 5.1) < 0.45 && z > 4.7) continue;
+    // Keep the beach podium footprint clear of loose stones.
+    if (x > 2.45 && x < 4.75 && z > 4.8) continue;
     spots.push({ x, z, s: randomRange(rng, 0.055, 0.13), variant: Math.floor(rng() * 3), color: pick(rng, ['#cfbea0', '#bcae96', '#e0cfb2', '#b09c82']), emb: 0.2 });
     beachCount++;
   }
@@ -75,13 +77,17 @@ export function createRocks(): THREE.Group {
     if (info.lobe !== 'mount' || info.d > 0.86 || info.h < 1.6 || info.riverDist < 0.55) continue;
     if (terrainSlope(x, z) > 1.7) continue;
     if (distanceToPolyline(x, z, trailPoly) < 0.48) continue;
+    if (Math.hypot(x - LIGHTHOUSE.x, z - LIGHTHOUSE.z) < 1.0) continue;
     spots.push({ x, z, s: randomRange(rng, 0.13, 0.33), variant: Math.floor(rng() * 3), color: pick(rng, rockColors), emb: 0.3 });
     mountCount++;
   }
-  // Outcrops near the summit.
-  spots.push({ x: -4.9, z: -0.72, s: 0.47, variant: 1, color: '#a99d89', emb: 0.42 });
+  // Outcrops near the summit, kept clear of the lighthouse plinth.
   spots.push({ x: -5.35, z: -0.22, s: 0.27, variant: 0, color: '#998f7e', emb: 0.35 });
   spots.push({ x: -4.32, z: -0.92, s: 0.22, variant: 2, color: '#b3a690', emb: 0.3 });
+  // Drop any scattered summit rock that would clip the lighthouse pad.
+  for (let i = spots.length - 1; i >= 0; i--) {
+    if (Math.hypot(spots[i].x - LIGHTHOUSE.x, spots[i].z - LIGHTHOUSE.z) < 0.96) spots.splice(i, 1);
+  }
 
   const geos = [createRockGeometry(1, 0), createRockGeometry(2, 1), createRockGeometry(3, 1)];
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.94, metalness: 0, flatShading: true });
@@ -239,25 +245,77 @@ export function createBeachLounge(): THREE.Group {
   const frame = new THREE.MeshStandardMaterial({ color: '#fbf5e8', roughness: 0.75 });
   const cushion = new THREE.MeshStandardMaterial({ color: '#2f8f9a', roughness: 0.9 });
   const pillow = new THREE.MeshStandardMaterial({ color: '#f7efdd', roughness: 0.92 });
+  const baseMat = new THREE.MeshStandardMaterial({ color: '#8a6543', roughness: 0.88 });
+  const slatMat = new THREE.MeshStandardMaterial({ color: '#c99a66', roughness: 0.82 });
 
-  const chairs: Array<[number, number, number]> = [
-    [3.22, 5.52, 0.16],
-    [3.92, 5.58, 0.1],
+  // The beach slopes by more than a metre under the loungers, so they stand
+  // on one shared level wooden podium. Its top clears the highest terrain
+  // point in the (rotated) footprint; its solid base is sunk below the lowest
+  // point, so no corner can ever float. Both loungers and the parasol are
+  // children of this platform and rest on the same deck surface (y = 0).
+  const deckX = BEACH_LOUNGE.x;
+  const deckZ = BEACH_LOUNGE.z;
+  const deckYaw = BEACH_LOUNGE.yaw;
+  const halfW = BEACH_LOUNGE.halfW;
+  const halfD = BEACH_LOUNGE.halfD;
+  const cos = Math.cos(deckYaw);
+  const sin = Math.sin(deckYaw);
+  let maxGround = -Infinity;
+  let minGround = Infinity;
+  for (let i = 0; i <= 6; i++) {
+    for (let j = 0; j <= 6; j++) {
+      const lx = (i / 6 - 0.5) * 2 * halfW;
+      const lz = (j / 6 - 0.5) * 2 * halfD;
+      const g = groundHeight(deckX + lx * cos + lz * sin, deckZ - lx * sin + lz * cos);
+      maxGround = Math.max(maxGround, g);
+      minGround = Math.min(minGround, g);
+    }
+  }
+  const deckTop = maxGround + 0.14;
+  const deck = new THREE.Group();
+  deck.name = 'beach-podium';
+  deck.position.set(deckX, deckTop, deckZ);
+  deck.rotation.y = deckYaw;
+  group.add(deck);
+
+  const platform = new MeshMerger();
+  const slatCount = 8;
+  const slatGap = 0.012;
+  const slatW = (2 * halfW - slatGap * (slatCount - 1)) / slatCount;
+  for (let i = 0; i < slatCount; i++) {
+    const x = -halfW + slatW / 2 + i * (slatW + slatGap);
+    platform.place(new RoundedBoxGeometry(slatW, 0.05, 2 * halfD - 0.06, 2, 0.012), slatMat, { p: [x, -0.025, 0] });
+  }
+  // Dark skirt / plinth. Local y = 0 is the deck surface; the base top sits
+  // just under the slats and its bottom is buried below the lowest ground.
+  const baseTop = -0.045;
+  const baseBottom = minGround - 0.3 - deckTop;
+  const baseH = baseTop - baseBottom;
+  platform.place(new THREE.BoxGeometry(2 * halfW + 0.02, baseH, 2 * halfD + 0.02), baseMat, {
+    p: [0, (baseTop + baseBottom) / 2, 0],
+  });
+  const deckMesh = platform.build('beach-podium-materials');
+  deckMesh.name = 'beach-podium-mesh';
+  setShadows(deckMesh, true, true);
+  deck.add(deckMesh);
+
+  // Two parallel loungers, left one shifted slightly left of its old spot.
+  const chairs: Array<[number, number]> = [
+    [-0.41, -0.06],
+    [0.36, -0.06],
   ];
-  for (const [x, z, rot] of chairs) {
+  for (const [x, z] of chairs) {
     const bucket = new MeshMerger();
     buildLounger(bucket, { frame, cushion, pillow });
     const g = bucket.build('lounger');
     setShadows(g, true, true);
-    g.position.set(x, groundHeight(x, z) - 0.055, z);
-    g.rotation.y = rot;
-    group.add(g);
+    // The leg bottoms sit 0.06 below the lounger origin, so placing the
+    // origin on the deck surface embeds them 6 cm into the slats.
+    g.position.set(x, 0, z);
+    deck.add(g);
   }
 
-  // Parasol.
-  const ux = 3.58;
-  const uz = 5.9;
-  const ug = groundHeight(ux, uz);
+  // Parasol: pole base stands on the same deck, between the loungers.
   const ub = new MeshMerger();
   const poleMat = new THREE.MeshStandardMaterial({ color: '#f7efe0', roughness: 0.55, metalness: 0.1 });
   const brassMat = new THREE.MeshStandardMaterial({ color: '#e2b24e', roughness: 0.28, metalness: 0.68 });
@@ -281,8 +339,8 @@ export function createBeachLounge(): THREE.Group {
   canopy.castShadow = true;
   canopy.receiveShadow = true;
   wrapper.add(canopy);
-  wrapper.position.set(ux, ug - 0.04, uz);
-  group.add(wrapper);
+  wrapper.position.set(-0.02, 0, 0.3);
+  deck.add(wrapper);
 
   return group;
 }

@@ -70,13 +70,21 @@ export function createHouse(): HouseResult {
 
   // ---- Body, plinth, gables -------------------------------------------------
   bucket.place(new RoundedBoxGeometry(3.06, 0.4, 2.26, 2, 0.055), foundationMat, { p: [0, 0.02, 0] });
-  bucket.place(new RoundedBoxGeometry(2.8, 1.66, 2.0, 3, 0.06), stucco, { p: [0, 1.05, 0] });
+  // Roof/wall envelope rule: the long walls must reach up into the roof slab
+  // (see eaveY/halfDepth below). The roof underside at the wall plane z = ±1.0
+  // is ≈2.227, so a wall top of 2.30 always overlaps it — never leave air
+  // between the wall and the roof planes.
+  const wallTop = 2.3;
+  bucket.place(new RoundedBoxGeometry(2.8, wallTop - 0.22, 2.0, 3, 0.06), stucco, { p: [0, (wallTop + 0.22) / 2, 0] });
   // A slim white string course under the eaves.
   bucket.place(box(2.86, 0.055, 2.06), trim, { p: [0, 1.89, 0] });
 
-  // Gable triangles (east and west).
-  bucket.place(triangleGeo([1.401, 1.885, 1.02], [1.401, 1.885, -1.02], [1.401, 3.24, 0]), gableMat, {});
-  bucket.place(triangleGeo([-1.401, 1.885, -1.02], [-1.401, 1.885, 1.02], [-1.401, 3.24, 0]), gableMat, {});
+  // Gable triangles (east and west). Their lower corners sit BELOW the roof
+  // underside at the gable plane and the apex sits INSIDE the roof slab, so
+  // the sloping edges penetrate the roof and close the former see-through
+  // wedge between attic walls and roof.
+  bucket.place(triangleGeo([1.401, 2.16, 1.02], [1.401, 2.16, -1.02], [1.401, 3.33, 0]), gableMat, {});
+  bucket.place(triangleGeo([-1.401, 2.16, -1.02], [-1.401, 2.16, 1.02], [-1.401, 3.33, 0]), gableMat, {});
 
   // ---- Main roof ------------------------------------------------------------
   const eaveY = 2.04;
@@ -87,60 +95,70 @@ export function createHouse(): HouseResult {
   const slopeLen = Math.hypot(rise, halfDepth);
   const roofW = 3.28;
 
-  // Front slope (+Z) and back slope (-Z).
+  // Front slope (+Z) and back slope (-Z). Slabs are centred on the exact roof
+  // plane through (eaveY, halfDepth) and (ridgeY, 0); no floating offsets.
+  // Keep the overhang small (the slab covers the wall top at z = ±1.0).
   bucket.place(scaleUV(box(roofW, 0.085, slopeLen + 0.06), 2.7, 2.15), roofMat, {
-    p: [0, (eaveY + ridgeY) / 2 + 0.02, halfDepth / 2 + 0.02],
+    p: [0, (eaveY + ridgeY) / 2, halfDepth / 2],
     r: [slopeAngle, 0, 0],
   });
   bucket.place(scaleUV(box(roofW, 0.085, slopeLen + 0.06), 2.7, 2.15), roofMat, {
-    p: [0, (eaveY + ridgeY) / 2 + 0.02, -halfDepth / 2 - 0.02],
+    p: [0, (eaveY + ridgeY) / 2, -halfDepth / 2],
     r: [-slopeAngle, 0, 0],
   });
   // Ridge cap.
   bucket.place(scaleUV(new THREE.CylinderGeometry(0.075, 0.075, roofW + 0.06, 8, 1), 1, 3), ridgeMat, {
-    p: [0, ridgeY + 0.045, 0],
+    p: [0, ridgeY + 0.06, 0],
     r: [0, 0, Math.PI / 2],
   });
   // Eave fascias.
-  bucket.place(box(roofW, 0.09, 0.075), trim, { p: [0, eaveY + 0.03, halfDepth + 0.025] });
-  bucket.place(box(roofW, 0.09, 0.075), trim, { p: [0, eaveY + 0.03, -halfDepth - 0.025] });
+  bucket.place(box(roofW, 0.09, 0.075), trim, { p: [0, eaveY + 0.005, halfDepth + 0.015] });
+  bucket.place(box(roofW, 0.09, 0.075), trim, { p: [0, eaveY + 0.005, -halfDepth - 0.015] });
   // White rake boards on both gables.
   for (const side of [-1, 1] as const) {
     bucket.place(box(0.065, 0.115, slopeLen + 0.08), trim, {
-      p: [side * 1.62, (eaveY + ridgeY) / 2 + 0.015, halfDepth / 2 + 0.015],
+      p: [side * (roofW / 2 + 0.005), (eaveY + ridgeY) / 2 + 0.008, halfDepth / 2],
       r: [slopeAngle, 0, 0],
     });
     bucket.place(box(0.065, 0.115, slopeLen + 0.08), trim, {
-      p: [side * 1.62, (eaveY + ridgeY) / 2 + 0.015, -halfDepth / 2 - 0.015],
+      p: [side * (roofW / 2 + 0.005), (eaveY + ridgeY) / 2 + 0.008, -halfDepth / 2],
       r: [-slopeAngle, 0, 0],
     });
   }
 
   // ---- Dormer ---------------------------------------------------------------
+  // Dormer rule: the window's top frame must end well below the dormer roof
+  // edge (and below the pediment beam). Here the frame ends at 2.97 while the
+  // roof eave is at 3.06 and the pediment starts at 3.01, so the cornice can
+  // never overlap the glass or its frame.
   const dx0 = 0.37;
-  bucket.place(new RoundedBoxGeometry(0.58, 0.56, 0.54, 2, 0.035), stucco, { p: [dx0, 2.69, 0.62] });
-  const dEave = 2.95;
-  const dRidge = 3.2;
-  const dHalfW = 0.37;
+  const dBodyBottom = 2.35;
+  const dBodyTop = 3.05;
+  bucket.place(new RoundedBoxGeometry(0.6, dBodyTop - dBodyBottom, 0.56, 2, 0.035), stucco, {
+    p: [dx0, (dBodyTop + dBodyBottom) / 2, 0.62],
+  });
+  const dEave = 3.06;
+  const dRidge = 3.34;
+  const dHalfW = 0.38;
   const dRise = dRidge - dEave;
   const dAngle = Math.atan2(dRise, dHalfW);
   const dSlope = Math.hypot(dRise, dHalfW) + 0.035;
-  bucket.place(scaleUV(box(dSlope, 0.058, 0.72), 0.55, 0.62), roofMat, {
-    p: [dx0 - dHalfW / 2, (dEave + dRidge) / 2, 0.63],
+  bucket.place(scaleUV(box(dSlope, 0.058, 0.68), 0.55, 0.62), roofMat, {
+    p: [dx0 - dHalfW / 2, (dEave + dRidge) / 2, 0.64],
     r: [0, 0, dAngle],
   });
-  bucket.place(scaleUV(box(dSlope, 0.058, 0.72), 0.55, 0.62), roofMat, {
-    p: [dx0 + dHalfW / 2, (dEave + dRidge) / 2, 0.63],
+  bucket.place(scaleUV(box(dSlope, 0.058, 0.68), 0.55, 0.62), roofMat, {
+    p: [dx0 + dHalfW / 2, (dEave + dRidge) / 2, 0.64],
     r: [0, 0, -dAngle],
   });
-  bucket.place(new THREE.CylinderGeometry(0.035, 0.035, 0.74, 6), ridgeMat, {
-    p: [dx0, dRidge + 0.025, 0.63],
+  bucket.place(new THREE.CylinderGeometry(0.035, 0.035, 0.7, 6), ridgeMat, {
+    p: [dx0, dRidge + 0.035, 0.64],
     r: [Math.PI / 2, 0, 0],
   });
   // Dormer gable face + trim.
-  bucket.place(triangleGeo([dx0 - 0.34, 2.955, 0.892], [dx0 + 0.34, 2.955, 0.892], [dx0, 3.195, 0.892]), gableMat, {});
-  bucket.place(box(0.76, 0.055, 0.065), trim, { p: [dx0, 2.955, 0.905] });
-  bucket.place(box(0.09, 0.09, 0.06), trim, { p: [dx0, 3.16, 0.91] });
+  bucket.place(triangleGeo([dx0 - 0.37, 3.01, 0.905], [dx0 + 0.37, 3.01, 0.905], [dx0, 3.33, 0.905]), gableMat, {});
+  bucket.place(box(0.78, 0.055, 0.065), trim, { p: [dx0, 3.015, 0.915] });
+  bucket.place(box(0.085, 0.085, 0.055), trim, { p: [dx0, 3.24, 0.92] });
 
   // ---- Chimney --------------------------------------------------------------
   bucket.place(new RoundedBoxGeometry(0.36, 1.0, 0.36, 2, 0.035), chimneyMat, { p: [0.95, 3.13, -0.38] });
@@ -219,11 +237,11 @@ export function createHouse(): HouseResult {
   // West wall (-X).
   addWindow(trs({ p: [-1.4, 1.23, 0.08], r: [0, -Math.PI / 2, 0] }), 0.5, 0.6, { shutters: true, flowerBox: false });
   // Dormer front window.
-  addWindow(trs({ p: [dx0, 2.68, 0.893] }), 0.33, 0.31, { shutters: false, panes: 'cross' });
+  addWindow(trs({ p: [dx0, 2.72, 0.895] }), 0.32, 0.32, { shutters: false, panes: 'cross' });
 
   // Round gable windows ("portholes") east & west.
   for (const side of [-1, 1] as const) {
-    const M = trs({ p: [side * 1.407, 2.5, 0], r: [0, side * (Math.PI / 2), 0] });
+    const M = trs({ p: [side * 1.407, 2.72, 0], r: [0, side * (Math.PI / 2), 0] });
     const disc = new THREE.CircleGeometry(0.158, 20);
     bucket.add(disc, glassMat, mul(M, trs({ p: [0, 0, 0.012] })));
     const ring = new THREE.TorusGeometry(0.182, 0.033, 6, 24);
